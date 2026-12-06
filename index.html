@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111412">
+<title>Workout Log</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#111412;color:#f3f6ef}
+*{box-sizing:border-box}
+body{margin:auto;max-width:680px;padding:24px 16px 48px}
+h1{font-size:clamp(2.3rem,8vw,4rem);letter-spacing:-.07em;margin:18px 0}
+h2,h3,p{margin:0 0 12px;overflow-wrap:anywhere}
+nav,.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+nav{margin-bottom:24px}
+.card{background:#1b211d;border:1px solid #343e36;border-radius:18px;padding:16px;margin:12px 0}
+button,input{font:inherit;border-radius:10px;min-height:44px}
+button{border:1px solid #455249;background:#28322b;color:inherit;padding:8px 13px;cursor:pointer}
+button.primary,button[aria-current="page"]{background:#c6fa79;color:#17200e;border-color:#c6fa79;font-weight:700}
+input{border:1px solid #536057;background:#121713;color:inherit;width:100%;padding:8px 10px}
+label{display:grid;gap:5px;flex:1;min-width:90px}
+form{margin:12px 0}
+small,.muted{color:#b5c2b6}
+ol{padding-left:24px}
+li{margin:8px 0;overflow-wrap:anywhere}
+.set{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0}
+:focus-visible{outline:2px solid #c6fa79;outline-offset:3px}
+#status:empty{display:none}
+</style>
+<header><h1>Workout Log</h1></header>
+<nav aria-label="Sections" id="nav"></nav>
+<p id="status" role="status"></p>
+<main id="main"></main>
+<script>
+const key = 'workout-log-v1';
+const empty = { routines: [], history: [], session: null };
+let data;
+try { data = JSON.parse(localStorage.getItem(key)) || empty; }
+catch { data = empty; }
+let page = data.session ? 'Session' : 'Workouts';
+let editing = null;
+const nav = document.querySelector('#nav');
+const main = document.querySelector('#main');
+const status = document.querySelector('#status');
+const id = () => crypto.randomUUID();
+const escape = value => String(value).replace(/[&<>"']/g, char =>
+  ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
+const matchName = name => name.trim().replace(/\s+/g, ' ').toLowerCase();
+const button = (label, action, value = '', primary = false) =>
+  `<button type="button" class="${primary ? 'primary' : ''}" data-action="${action}" data-id="${value}">${label}</button>`;
+const setLabel = set => `${set.weight} kg × ${set.reps} reps`;
+const dateLabel = date => new Date(date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+function save(next, message = '') {
+  try { localStorage.setItem(key, JSON.stringify(next)); }
+  catch { status.textContent = 'Changes could not be saved. Check your browser storage and try again.'; return false; }
+  data = next;
+  status.textContent = message;
+  return true;
+}
+
+function workouts() {
+  const routine = data.routines.find(item => item.id === editing);
+  if (routine) return `<h2>Edit workout</h2>
+    <form data-form="rename" class="row"><label>Workout name<input name="name" required maxlength="80" value="${escape(routine.name)}"></label><button>Save name</button></form>
+    <div class="card"><h3>Exercises</h3>
+    ${routine.exercises.length ? `<ol>${routine.exercises.map(exercise =>
+      `<li><div class="set"><span>${escape(exercise.name)}</span>${button('Remove', 'remove-exercise', exercise.id)}</div></li>`).join('')}</ol>` : '<p class="muted">Add your first exercise below.</p>'}
+    <form data-form="exercise" class="row"><label>Exercise name<input name="name" required maxlength="80" placeholder="Bench press"></label><button class="primary">Add exercise</button></form>
+    </div><div class="row">${button('Done', 'done')}${button('Delete workout', 'delete', routine.id)}</div>`;
+
+  return `<h2>Your workouts</h2>
+    <form data-form="routine" class="row"><label>Workout name<input name="name" required maxlength="80" placeholder="Upper body, Full body…"></label><button class="primary">Create workout</button></form>
+    ${data.routines.map(item => `<article class="card"><h3>${escape(item.name)}</h3>
+    <p class="muted">${item.exercises.length ? item.exercises.map(exercise => escape(exercise.name)).join(' · ') : 'No exercises yet'}</p>
+    <div class="row">${item.exercises.length ? button('Start workout', 'start', item.id, true) : ''}${button('Edit', 'edit', item.id)}</div></article>`).join('')}`;
+}
+
+function session() {
+  const current = data.session;
+  if (!current) return '<h2>Session</h2><p>Choose a workout to start logging sets.</p>' + button('View workouts', 'page', 'Workouts', true);
+  return `<h2>${escape(current.name)}</h2>${current.exercises.map(exercise => {
+    const previous = data.history.flatMap(item => item.exercises)
+      .find(item => matchName(item.name) === matchName(exercise.name) && item.sets.length);
+    return `<article class="card"><h3>${escape(exercise.name)}</h3>
+      <p class="muted">${previous ? 'Last time · ' + previous.sets.map(setLabel).join(' · ') : 'No previous sets'}</p>
+      ${exercise.sets.map((set, index) => `<div class="set"><span>Set ${index + 1} · ${setLabel(set)}</span>${button('Undo set ' + (index + 1), 'undo', set.id)}</div>`).join('')}
+      <form data-form="set" data-id="${exercise.id}" class="row">
+      <label>Weight (kg)<input name="weight" type="number" inputmode="decimal" min="0" step="any" required value="${exercise.sets.at(-1)?.weight ?? previous?.sets[0].weight ?? ''}"></label>
+      <label>Reps<input name="reps" type="number" inputmode="numeric" min="1" step="1" required value="${exercise.sets.at(-1)?.reps ?? previous?.sets[0].reps ?? ''}"></label>
+      <button class="primary">Log set</button></form></article>`;
+  }).join('')}
+  <div class="row">${button('Finish workout', 'finish', '', true)}${button('Discard session', 'discard')}</div>`;
+}
+
+function history() {
+  return `<h2>Workout history</h2>${data.history.length ? data.history.map(item =>
+    `<article class="card"><h3>${escape(item.name)}</h3><p class="muted">${dateLabel(item.date)}</p>
+    ${item.exercises.filter(exercise => exercise.sets.length).map(exercise =>
+      `<p><strong>${escape(exercise.name)}</strong><br>${exercise.sets.map(setLabel).join(' · ')}</p>`).join('')}</article>`
+    ).join('') : '<p>Finished workouts will appear here.</p>'}`;
+}
+
+function render() {
+  nav.innerHTML = ['Workouts', 'Session', 'History'].map(tab => {
+    const markup = button(tab, 'page', tab);
+    return tab === page ? markup.replace('<button ', '<button aria-current="page" ') : markup;
+  }).join('');
+  main.innerHTML = { Workouts: workouts, Session: session, History: history }[page]();
+}
+
+document.addEventListener('submit', event => {
+  const form = event.target;
+  event.preventDefault();
+  const fields = new FormData(form);
+  const next = structuredClone(data);
+  const routine = next.routines.find(item => item.id === editing);
+  const name = String(fields.get('name') ?? '').trim();
+  if (form.dataset.form !== 'set' && !name) {
+    status.textContent = 'Enter a name first.';
+    return;
+  }
+  switch (form.dataset.form) {
+    case 'routine': {
+      const newRoutine = { id: id(), name, exercises: [] };
+      next.routines.push(newRoutine);
+      if (!save(next)) return;
+      editing = newRoutine.id;
+      break;
+    }
+    case 'rename':
+      routine.name = name;
+      if (!save(next, 'Workout name saved.')) return;
+      break;
+    case 'exercise':
+      if (routine.exercises.some(item => matchName(item.name) === matchName(name))) {
+        status.textContent = 'That exercise is already in this workout.';
+        return;
+      }
+      routine.exercises.push({ id: id(), name });
+      if (!save(next)) return;
+      break;
+    case 'set': {
+      const weight = Number(fields.get('weight'));
+      const reps = Number(fields.get('reps'));
+      if (!Number.isFinite(weight) || weight < 0 || !Number.isSafeInteger(reps) || reps < 1) return;
+      next.session.exercises.find(item => item.id === form.dataset.id).sets.push({ id: id(), weight, reps });
+      if (!save(next, 'Set logged.')) return;
+      break;
+    }
+  }
+  render();
+});
+
+document.addEventListener('click', event => {
+  const target = event.target.closest('button[data-action]');
+  if (!target) return;
+  const { action, id: itemId } = target.dataset;
+  const next = structuredClone(data);
+  status.textContent = '';
+  switch (action) {
+    case 'page': page = itemId; break;
+    case 'edit': editing = itemId; break;
+    case 'done': editing = null; break;
+    case 'delete':
+      if (!confirm('Delete this saved workout? Its completed sessions will stay in History.')) return;
+      next.routines = next.routines.filter(item => item.id !== itemId);
+      if (!save(next)) return;
+      editing = null;
+      break;
+    case 'remove-exercise': {
+      const routine = next.routines.find(item => item.id === editing);
+      routine.exercises = routine.exercises.filter(item => item.id !== itemId);
+      if (!save(next)) return;
+      break;
+    }
+    case 'start': {
+      if (!next.session) {
+        const routine = next.routines.find(item => item.id === itemId);
+        next.session = { name: routine.name, exercises: routine.exercises.map(item => ({ ...item, sets: [] })) };
+        if (!save(next)) return;
+      } else status.textContent = 'Resumed your current session. Finish it before starting another.';
+      page = 'Session';
+      break;
+    }
+    case 'undo':
+      for (const exercise of next.session.exercises) exercise.sets = exercise.sets.filter(set => set.id !== itemId);
+      if (!save(next, 'Set removed.')) return;
+      break;
+    case 'finish':
+      if (!next.session.exercises.some(item => item.sets.length)) {
+        status.textContent = 'Log at least one set before finishing.';
+        return;
+      }
+      next.history.unshift({ ...next.session, date: new Date().toISOString() });
+      next.session = null;
+      if (!save(next, 'Workout saved.')) return;
+      page = 'History';
+      break;
+    case 'discard':
+      if (!confirm('Discard this session and its logged sets?')) return;
+      next.session = null;
+      if (!save(next)) return;
+      page = 'Workouts';
+      break;
+  }
+  render();
+});
+
+render();
+</script>
+</html>
